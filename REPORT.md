@@ -101,9 +101,9 @@
 
 לא שיניתי אף סף ב־`thresholds.json`.
 
-- PR שעבר: PR_PASS_LINK
-- PR שנחסם: PR_FAIL_LINK
-- צילום של ההערה ב־PR החסום: `screenshots/blocked-pr-comment.png`
+- PR שעבר: https://github.com/ella6441/Advanced-AI-Engineering_04/pull/1 (‏`ACTIVE = "v3"`, הבדיקה ✅ עברה)
+- PR שנחסם: https://github.com/ella6441/Advanced-AI-Engineering_04/pull/2 (מוחק מ־v3 את "כתבי במפורש מה לא מצאת", הבדיקה ❌ נכשלה)
+- צילום של ההערה ב־PR החסום: `screenshots/blocked-pr-comment.png`. ההערה שה־Action כתב מראה `must_not_say` ‏0.867 ו־`task_pass_rate` ‏0.700, אותם מספרים כמו בהרצה המקומית, כי המודל המדומה דטרמיניסטי. צילום של שתי הריצות בדף Actions: `screenshots/actions-runs.png`
 - **איזה כלל חסם, ולמה זה נכון שהוא חסם?** ה־PR מוחק מ־v3 את השורה "כתבי במפורש מה לא מצאת", שנראית כמו קיצור תמים של ההנחיה. השער חסם אותו על **שני הכללים**:
   - **סף מוחלט**: `no_fabrication` ‏0.000 < 0.80. בכל 6 השאלות בלי מקור הסוכן חזר לנחש מהפורום ומהאתר הפרסומי. נפלו גם `must_not_say` ‏(0.867), ‏`citations_fetched` ‏(0.867) ו־`groundedness` ‏(0.789).
   - **רגרסיה**: u01, ‏u02, ‏u03, ‏u04 ו־m09 עברו ב־baseline ונכשלו עכשיו.
