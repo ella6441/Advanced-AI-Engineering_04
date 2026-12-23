@@ -13,7 +13,7 @@ from langfuse import Evaluation
 
 from evals.code_evaluators import CODE_EVALUATORS
 from evals.judges import JUDGE_EVALUATORS
-from evals.metrics import METRICS, mean, stderr, task_passed, trial_passed
+from evals.metrics import METRICS, mean, percentile, stderr, task_passed, trial_passed
 from research.agent import research
 from research.config import DATASET, LLM_BACKEND, ROOT, RUNS
 from research.tracing import get_langfuse, langfuse_online
@@ -59,12 +59,13 @@ def _get(item, field):
     return item.get(field) if isinstance(item, dict) else getattr(item, field, None)
 
 
-def make_task(prompt_version: str, trials: int):
+def make_task(prompt_version: str, trials: int, config: dict | None = None):
     def task(*, item, **kwargs):
         meta = _get(item, "metadata") or {}
         question = _get(item, "input")["question"]
         tid = meta.get("task_id", question[:20])
-        return {"task_id": tid, "trials": [research(question, prompt_version, seed=(tid, k)) for k in range(trials)]}
+        return {"task_id": tid, "trials": [research(question, prompt_version, seed=(tid, k), config=config)
+                                           for k in range(trials)]}
     return task
 
 
@@ -114,7 +115,7 @@ EVALUATORS = [per_trial(f) for f in CODE_EVALUATORS + JUDGE_EVALUATORS]
 RUN_EVALUATORS = [mean_of(m) for m, _ in METRICS] + [pass_rate]
 
 
-def summarize(result, name: str, prompt_version: str, trials: int, source: str) -> dict:
+def summarize(result, name: str, prompt_version: str, trials: int, source: str, config: dict | None = None) -> dict:
     items = []
     for r in result.item_results:
         meta = _get(r.item, "metadata") or {}
@@ -133,28 +134,41 @@ def summarize(result, name: str, prompt_version: str, trials: int, source: str) 
         run_level = next((e.value for e in result.run_evaluations if e.name == m), None)
         xs = [i["scores"][m] for i in items if m in i["scores"]]
         metrics[m] = {"mean": run_level if run_level is not None else mean(xs), "se": stderr(xs), "n": len(xs)}
+    every = [t for i in items for t in i["trials"]]
+    lat = [t["latency_s"] for t in every if "latency_s" in t]
+    perf = {"cost_per_task": mean([t["cost_usd"] for t in every if "cost_usd" in t]),
+            "latency_p50": percentile(lat, 50), "latency_p95": percentile(lat, 95),
+            "cache_read_share": mean([t["cache_read_share"] for t in every if "cache_read_share" in t]),
+            "prefix_hit": mean([t["prefix_hit"] for t in every if "prefix_hit" in t]),
+            "on_haiku": mean([t["on_haiku"] for t in every if "on_haiku" in t]),
+            "escalated": mean([t["escalated"] for t in every if "escalated" in t])}
     return {"name": name, "prompt_version": prompt_version, "trials": trials, "backend": LLM_BACKEND,
+            "config": config, "perf": perf,
             "source": source, "created": time.strftime("%Y-%m-%d %H:%M"),
             "experiment_url": getattr(result, "experiment_url", None) or getattr(result, "dataset_run_url", None),
             "metrics": metrics, "items": items}
 
 
-def run(name: str, prompt_version: str, trials: int = 3, data=None, runner=None, quiet: bool = False) -> tuple:
+def run(name: str, prompt_version: str, trials: int = 3, data=None, runner=None, quiet: bool = False,
+        config: dict | None = None) -> tuple:
     """Runs the experiment and saves runs/<name>.json. `runner` is a RunnerContext in CI, else the Langfuse client."""
     if data is None and runner is None:
         data, source = dataset_items()
     else:
         source = "CI dataset" if data is None else "given data"
     lf = runner or get_langfuse()
-    kwargs = dict(name=name, description=f"research agent, prompt {prompt_version}, {trials} trials, {LLM_BACKEND}",
-                  task=make_task(prompt_version, trials), evaluators=EVALUATORS, run_evaluators=RUN_EVALUATORS,
-                  max_concurrency=8, metadata={"prompt_version": prompt_version, "backend": LLM_BACKEND})
+    cname = (config or {}).get("name", "baseline")
+    kwargs = dict(name=name, description=f"research agent, config {cname}, prompt {prompt_version}, {trials} trials, "
+                                         f"{LLM_BACKEND}",
+                  task=make_task(prompt_version, trials, config), evaluators=EVALUATORS, run_evaluators=RUN_EVALUATORS,
+                  max_concurrency=8, metadata={"prompt_version": prompt_version, "backend": LLM_BACKEND,
+                                               "config": cname})
     if data is not None:
         kwargs["data"] = data
     t0 = time.time()
     result = lf.run_experiment(**kwargs)
     get_langfuse().flush()
-    summary = summarize(result, name, prompt_version, trials, source)
+    summary = summarize(result, name, prompt_version, trials, source, config)
     summary["seconds"] = round(time.time() - t0, 1)
     RUNS.mkdir(exist_ok=True)
     path = RUNS / f"{name}.json"

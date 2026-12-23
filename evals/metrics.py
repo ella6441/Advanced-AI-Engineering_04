@@ -5,10 +5,21 @@ import math
 METRICS = [
     ("citation_precision", "higher"), ("citation_recall", "higher"), ("groundedness", "higher"),
     ("coverage", "higher"), ("vital_covered", "higher"), ("no_fabrication", "higher"),
-    ("citations_fetched", "higher"), ("primary_share", "higher"), ("numbers_in_source", "higher"),
-    ("must_not_say", "higher"),
+    ("citations_fetched", "higher"), ("primary_share", "higher"), ("must_not_say", "higher"),
     ("abstained", "lower"), ("n_claims", "info"), ("cost_usd", "lower"),
+    ("latency_s", "lower"), ("cache_read_share", "higher"), ("prefix_hit", "higher"),
+    ("on_haiku", "info"), ("escalated", "info"),
 ]
+
+
+def percentile(xs: list[float], q: float) -> float | None:
+    """The q-th percentile (0..100), linear between the two nearest values. p50 = the median, p95 = the slow tail."""
+    if not xs:
+        return None
+    s = sorted(xs)
+    k = (len(s) - 1) * q / 100
+    lo, hi = int(k), min(int(k) + 1, len(s) - 1)
+    return s[lo] + (s[hi] - s[lo]) * (k - lo)
 
 
 def mean(xs: list[float]) -> float | None:

@@ -1,6 +1,7 @@
 {
- "prompt_version": "v3",
- "approved_run": "2026-12-06 19:13",
+ "config": "routed",
+ "prompt_version": "v4",
+ "approved_run": "2026-12-23 10:52",
  "tasks": {
   "s01": true,
   "s02": true,
@@ -12,7 +13,7 @@
   "c04": true,
   "y01": true,
   "y02": true,
-  "y03": false,
+  "y03": true,
   "t01": true,
   "t02": true,
   "t03": true,

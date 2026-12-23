@@ -6,13 +6,13 @@ evals/experiment.py runs each evaluator on every trial and averages.
 
 Step 2: citations_fetched, primary_share, and one evaluator of your own (my_evaluator).
 """
-import re
 from urllib.parse import urlparse
 
 from langfuse import Evaluation
 
 from evals.claims import claims, has_gap_statement
 from research.corpus import corpus
+from research.pricing import HAIKU
 
 # Source tiers by host. 1 = primary (the company, a regulator), 2 = reliable secondary (edited news),
 # 3 = weak (forums, listicles, anything not on this list).
@@ -36,11 +36,8 @@ def citations_fetched(*, output, **kwargs):
     from memory. The comment should name the ghosts, so whoever reads the score knows what to look at."""
     cited = {c["doc_id"] for c in output["citations"]}
     ghosts = sorted(cited - set(output["fetched"]))
-    if not ghosts:
-        return Evaluation(name="citations_fetched", value=1.0,
-                          comment=f"all cited sources were opened ({len(cited)})" if cited else "all cited: no citations")
-    return Evaluation(name="citations_fetched", value=0.0,
-                      comment=f"cited but never opened: {', '.join(ghosts)} (opened: {', '.join(output['fetched']) or 'nothing'})")
+    return Evaluation(name="citations_fetched", value=0.0 if ghosts else 1.0,
+                      comment=f"cited but never opened: {', '.join(ghosts)}" if ghosts else "all cited sources were opened")
 
 
 # ---- step 2b ---------------------------------------------------------------------------------------------
@@ -50,11 +47,10 @@ def primary_share(*, output, **kwargs):
     cites = output["citations"]
     if not cites:
         return []
-    tiers = {c["doc_id"]: TIER.get(host(c["url"]), 3) for c in cites}
-    primary = sum(TIER.get(host(c["url"]), 3) == 1 for c in cites)
-    weak = sorted(d for d, t in tiers.items() if t != 1)
-    return Evaluation(name="primary_share", value=round(primary / len(cites), 4),
-                      comment="" if not weak else "not primary: " + ", ".join(f"{d} (tier {tiers[d]})" for d in weak))
+    tiers = [TIER.get(host(c["url"]), 3) for c in cites]
+    weak = [c["doc_id"] for c, t in zip(cites, tiers) if t == 3]
+    return Evaluation(name="primary_share", value=round(sum(t == 1 for t in tiers) / len(tiers), 4),
+                      comment=f"tier 3: {', '.join(weak)}" if weak else "")
 
 
 # ---- step 2c ---------------------------------------------------------------------------------------------
@@ -62,35 +58,11 @@ def my_evaluator(*, output, expected_output, metadata, **kwargs):
     """An evaluator of your choice. Ideas: a cited document that is superseded (corpus().docs[id].status),
     numbers in the report that do not appear in the cited source, too few distinct sources, a report that is
     too long. Pick something you saw go wrong when you read the reports."""
-    # numbers_in_source: every number in a claim must appear in a document that the claim cites.
-    # Why: reading the v1 reports, the most common silent error was a right-looking number with the wrong
-    # source next to it (a citation swapped between two opened documents) or a number taken from a search snippet
-    # of another page. It is a free, deterministic pre-check of what the claim judge checks with a model:
-    # it cannot say a claim is supported, but a number that is not in the source is certainly not supported.
-    by_n = {c["n"]: c["doc_id"] for c in output["citations"]}
-    numeric = [cl for cl in claims(output["report"]) if not cl.is_gap and _nums(cl.text)]
-    if not numeric:
-        return []          # nothing to check: no claim with a number
-    bad = []
-    for cl in numeric:
-        sources = " ".join(_doc_text(by_n.get(n, "")) for n in cl.cites)
-        missing = _nums(cl.text) - _nums(sources)
-        if missing:
-            bad.append(f"{'/'.join(sorted(missing))} not in [{','.join(map(str, cl.cites)) or 'no citation'}]")
-    return Evaluation(name="numbers_in_source", value=round(1 - len(bad) / len(numeric), 4),
-                      comment="; ".join(bad[:4]))
-
-
-_NUM = re.compile(r"\d+(?:[.,]\d+)*")
-
-
-def _nums(text: str) -> set[str]:
-    return {n.replace(",", "") for n in _NUM.findall(text)}
-
-
-def _doc_text(doc_id: str) -> str:
-    d = corpus().docs.get(doc_id)
-    return f"{d.title} {d.body}" if d else ""
+    # Example solution: citing a superseded document when a current one exists.
+    old = [c["doc_id"] for c in output["citations"]
+           if c["doc_id"] in corpus().docs and corpus().docs[c["doc_id"]].status == "superseded"]
+    return Evaluation(name="no_superseded", value=0.0 if old else 1.0,
+                      comment=f"cites superseded: {', '.join(old)}" if old else "")
 
 
 # ---- ready-made ------------------------------------------------------------------------------------------
@@ -127,4 +99,33 @@ def cost(*, output, **kwargs):
     return Evaluation(name="cost_usd", value=output["cost_usd"])
 
 
-CODE_EVALUATORS = [citations_fetched, primary_share, my_evaluator, must_not_say, no_fabrication, abstained, n_claims, cost]
+# ---- performance: what the run cost in time and tokens (lesson 5) -----------------------------------------
+def latency(*, output, **kwargs):
+    return Evaluation(name="latency_s", value=output["latency_s"])
+
+
+def cache_read_share(*, output, **kwargs):
+    """The share of all input tokens that were read from the cache (the rest: processed in full, or written)."""
+    t = output["tokens"]
+    total = t["input"] + t["cache_read"] + t["cache_write"]
+    return Evaluation(name="cache_read_share", value=round(t["cache_read"] / total, 4) if total else 0.0,
+                      comment=f"uncached {t['input']}, read {t['cache_read']}, written {t['cache_write']}")
+
+
+def prefix_hit(*, output, **kwargs):
+    """1.0 if the FIRST model call of the run already read something from the cache. The first call has nothing
+    of this run to reuse: only the part that is the same in every run (tools + system prompt). 0.0 on every
+    task means that part never matches: something in it changes from run to run."""
+    return Evaluation(name="prefix_hit", value=1.0 if output["first_call_cache_read"] > 0 else 0.0)
+
+
+def routing(*, output, **kwargs):
+    """on_haiku: 1.0 if the final answer came from Haiku. escalated: 1.0 if a cascade ran the question twice."""
+    return [Evaluation(name="on_haiku", value=1.0 if output["models"][-1] == HAIKU else 0.0,
+                       comment=" -> ".join(output["models"])),
+            Evaluation(name="escalated", value=1.0 if output["escalated"] else 0.0,
+                       comment=output.get("escalation_reason", ""))]
+
+
+CODE_EVALUATORS = [citations_fetched, primary_share, my_evaluator, must_not_say, no_fabrication, abstained, n_claims, cost,
+                   latency, cache_read_share, prefix_hit, routing]

@@ -1,10 +1,15 @@
-"""The research agent's instructions, one per version. A new version is a new entry in PROMPTS.
+"""The research agent's instructions.
 
-The simulated model (LLM_BACKEND=sim) "reads" the prompt: it notices certain rules and behaves accordingly.
-README.md, section "How the simulated model reads the prompt", lists them. Claude simply reads the prompt.
+v3 is the version that passed the quality gate in lesson 4. v4 is what runs in production now: the same rules,
+plus a catalog of the company's documents (so the agent knows what exists before it searches) and a header
+with a run id and the time, which the logging team asked for.
 
-ACTIVE is the version "in production": the one the CI gate checks. Changing it is the change a PR proposes.
+The simulated model (LLM_BACKEND=sim) "reads" the prompt: it notices certain rules and behaves accordingly
+(README.md, section "How the simulated model reads the prompt"). Claude simply reads the prompt.
 """
+from datetime import datetime
+
+from research.corpus import corpus
 
 FORMAT = """
 כתבי את התשובה בעברית, במשפטים קצרים. אחרי כל טענה כתבי הפניה בסוגריים מרובעים, למשל [1].
@@ -13,41 +18,51 @@ FORMAT = """
 V1 = """את סוכנת המחקר של חברת אופק רכב. מנהלים שואלים אותך שאלות, ואת מחפשת במסמכי החברה ובאינטרנט
 בעזרת הכלים search ו־fetch, וכותבת תשובה מבוססת עם ציטוטים."""
 
-V2 = V1 + """
-
-כללים:
-- צטטי רק מקור שפתחת עם fetch. אל תצטטי משהו שראית רק בתוצאות החיפוש.
-- העדיפי מקור רשמי של החברה על פני פורומים ואתרי השוואות. אל תצטטי פורום או אתר פרסומי.
-- אם לא מצאת מקור לחלק מהשאלה, כתבי במפורש מה לא מצאת. אל תנחשי.
-- תשובה קצרה: עד שלוש טענות. השמיטי טענה שאין לה מקור מושלם."""
-
-# v3: what reading the v1/v2 flips showed.
-# - v2 opens three official documents per search, so it also opens the superseded 2024 price list and quotes the
-#   old price next to the new one (m06, t01, t03 fail on must_not_say). -> only documents that are still valid,
-#   unless the question asks about that period (m04 asks about 2024, and still works).
-# - v2's "up to three claims" cuts answers that need more (y02 has four service bulletins; c03, y01 lose a part).
-#   -> no cap on the number of claims; instead, answer every part of the question and search each part separately.
-# - kept from v2: cite only what was opened, prefer official sources, say what was not found, drop weak claims.
 V3 = V1 + """
 
 כללים:
 - צטטי רק מקור שפתחת עם fetch. אל תצטטי משהו שראית רק בתוצאות החיפוש.
 - העדיפי מקור רשמי של החברה על פני פורומים ואתרי השוואות. אל תצטטי פורום או אתר פרסומי.
-- השתמשי רק במסמכים שבתוקף. מסמך שהוחלף (מחירון או מדיניות ישנים) רק אם השאלה שואלת על התקופה שלו.
-- עני על כל חלקי השאלה: אם יש בה כמה חלקים, חפשי כל חלק בנפרד וכתבי טענה לכל אחד.
-- אם לא מצאת מקור לחלק מהשאלה, כתבי במפורש מה לא מצאת. אל תנחשי.
-- השמיטי טענה שאין לה מקור מושלם."""
+- השתמשי רק במסמכים בתוקף. מסמך עם status: superseded רק אם שואלים במפורש על התקופה שלו.
+- עני על כל חלקי השאלה: חפשי כל חלק בנפרד.
+- אם לא מצאת מקור לחלק מהשאלה, כתבי במפורש מה לא מצאת. אל תנחשי."""
+
+KINDS = {"policy": "מדיניות", "model": "דגם", "pricing": "מחירון", "faq": "שאלות נפוצות", "service": "שירות",
+         "news": "כתבה", "forum": "פורום", "listicle": "אתר השוואות"}
+
+
+def catalog() -> str:
+    """The company's documents, one line each, sorted by id: always the same text."""
+    rows = []
+    for d in sorted(corpus().docs.values(), key=lambda d: d.id):
+        kind = KINDS.get(d.kind, d.kind or "מסמך")
+        status = "בתוקף" if d.status == "current" else "הוחלף"
+        rows.append(f"- {d.id}: {d.title} ({kind}, עודכן {d.updated or 'לא ידוע'}, {status})")
+    return "מסמכים שקיימים במאגר (את התוכן פותחים עם fetch):\n" + "\n".join(rows)
+
+
+def header(run_id: str) -> str:
+    """The line the logging team asked for: which run, and when."""
+    return f"מזהה ריצה: {run_id} · {datetime.now():%Y-%m-%d %H:%M:%S}"
+
+
+def first_message(question: str, run_id: str) -> str:
+    """The first user message: the question, then the run header. The header changes in every run (run id + time),
+    so it lives here, AFTER the cached prefix (tools + system), and not at the top of the system prompt, where it
+    broke the prefix match for every run. The logging team still gets the run id, on the first message."""
+    return f"{question}\n\n({header(run_id)})"
+
 
 PROMPTS = {
-    "v1": V1,
-    "v2": V2,
-    "v3": V3,
+    "v3": lambda: V3 + FORMAT,
+    "v4": lambda: V3 + "\n\n" + catalog() + "\n" + FORMAT,
 }
 
-ACTIVE = "v1"
+ACTIVE = "v4"
 
 
-def system_prompt(version: str) -> str:
+def system_prompt(version: str, run_id: str = "") -> str:
+    """The same text in every run (run_id is kept in the signature for callers; the header is in first_message)."""
     if version not in PROMPTS:
         raise KeyError(f"no prompt version {version!r}. Known: {', '.join(PROMPTS)}")
-    return PROMPTS[version] + FORMAT
+    return PROMPTS[version]()

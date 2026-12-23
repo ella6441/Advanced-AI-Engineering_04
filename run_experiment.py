@@ -15,12 +15,13 @@ sys.stdout.reconfigure(encoding="utf-8")
 from evals.experiment import dataset_items, local_items, run  # noqa: E402
 from evals.metrics import METRICS  # noqa: E402
 from research.config import LLM_BACKEND  # noqa: E402
+from research.prompts import ACTIVE  # noqa: E402
 from research.tracing import langfuse_online  # noqa: E402
 
 
 def main() -> None:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--prompt", default="v1", help="a key of PROMPTS in research/prompts.py")
+    ap.add_argument("--prompt", default=ACTIVE, help="a key of PROMPTS in research/prompts.py")
     ap.add_argument("--trials", type=int, default=3)
     ap.add_argument("--name", help="the run name (default: prompt-<version>)")
     ap.add_argument("--only", help="comma-separated task ids (uses the local task files)")

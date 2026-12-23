@@ -48,7 +48,7 @@ try:
     from evals.experiment import load_tasks
     tasks = load_tasks()
     mine = [t for t in tasks if t["id"].startswith("m")]
-    print(f"  · {len(tasks)} tasks, {len(mine)} of them yours (evals/my_tasks.jsonl). Step 1 asks for 10.")
+    print(f"  · {len(tasks)} tasks, {len(mine)} in evals/my_tasks.jsonl (you may replace it with yours from lesson 4).")
 except SystemExit as e:
     line(False, str(e), "fix that line in the file")
 

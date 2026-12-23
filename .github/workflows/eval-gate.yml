@@ -1,12 +1,12 @@
-# The quality gate: on every PR that changes the agent or the evals, run the experiment and block the merge when
-# quality drops. Needs two repository secrets: LANGFUSE_PUBLIC_KEY and LANGFUSE_SECRET_KEY
+# The gate: on every PR that changes the agent, its configuration or the evals, run the experiment and block the
+# merge when quality drops, or when the agent becomes too expensive or too slow (thresholds.json). Needs two repository secrets: LANGFUSE_PUBLIC_KEY and LANGFUSE_SECRET_KEY
 # (GitHub -> Settings -> Secrets and variables -> Actions -> New repository secret).
 # For the merge to really be blocked, also mark this check as required: Settings -> Branches -> branch protection.
-name: research-eval-gate
+name: research-agent-gate
 
 on:
   pull_request:
-    paths: ["research/**", "evals/**", "gate.py", "thresholds.json", "baseline.json"]
+    paths: ["research/**", "evals/**", "gate.py", "thresholds.json", "baseline.json"]   # research/configs.py: ACTIVE
 
 permissions:
   contents: read

@@ -1,15 +1,17 @@
-"""The quality gate: runs the experiment and stops a version whose quality dropped.
+"""The gate: runs the experiment on the configuration in production, and stops a change that makes quality
+worse, or makes the agent too expensive or too slow.
 
 In CI (GitHub Actions, langfuse/experiment-action), the action calls experiment(context). On your computer:
 
-    python gate.py                       # checks prompts.ACTIVE (or PROMPT_VERSION=v3 python gate.py)
-    python gate.py --prompt v3           # checks a given version
-    python gate.py --prompt v3 --approve # if it passes: saves which tasks passed to baseline.json
+    python gate.py                          # checks configs.ACTIVE (or GATE_CONFIG=routed python gate.py)
+    python gate.py --config routed          # checks a given configuration
+    python gate.py --config routed --approve   # if it passes: saves which tasks passed to baseline.json
 
-Three rules (as in the lecture):
-1. absolute: every metric in thresholds.json is present and within its limit;
-2. no regression: a task that passed in the approved version (baseline.json) must still pass;
-3. fail closed: a missing metric, a missing task, or an evaluator that crashed is a failure, never a pass.
+Four rules:
+1. quality: every metric in thresholds.json is present and within its limit (as in lesson 4);
+2. no regression: a task that passed in the approved configuration (baseline.json) must still pass;
+3. budget (the challenge of lesson 5): cost per task and p95 latency, from the "perf" section of thresholds.json;
+4. fail closed: a missing metric, a missing task, or an evaluator that crashed is a failure, never a pass.
 
 A failure raises RegressionError: in CI the job fails and the action writes the scores in a PR comment.
 On your computer the script prints why and exits with code 1. The summary is also written to runs/gate-summary.md.
@@ -25,8 +27,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))   # the action runs thi
 from langfuse import RegressionError, RunnerContext  # noqa: E402
 
 from evals.experiment import local_items, run  # noqa: E402
+from research import sim_cache  # noqa: E402
 from research.config import ROOT, RUNS  # noqa: E402
-from research.prompts import ACTIVE  # noqa: E402
+from research.configs import ACTIVE, get_config  # noqa: E402
+from research.prompts import ACTIVE as PROMPT  # noqa: E402
 from research.tracing import get_langfuse  # noqa: E402
 
 THRESHOLDS = ROOT / "thresholds.json"
@@ -34,11 +38,19 @@ BASELINE = ROOT / "baseline.json"
 TRIALS = int(os.environ.get("GATE_TRIALS", "3"))
 
 
+def load_limits() -> tuple[dict, dict]:
+    """(quality limits, perf limits) from thresholds.json."""
+    raw = json.loads(THRESHOLDS.read_text(encoding="utf-8"))
+    quality = {k: v for k, v in raw.items() if not k.startswith("_") and k != "perf"}
+    perf = {k: v for k, v in raw.get("perf", {}).items() if not k.startswith("_")}
+    return quality, perf
+
+
 def check(summary: dict) -> list[tuple[str, float | None, float | None, str]]:
     """Returns the failures as (metric, value, limit, explanation). Empty = the gate passes."""
     failures = []
-    limits = {k: v for k, v in json.loads(THRESHOLDS.read_text(encoding="utf-8")).items() if not k.startswith("_")}
-    for metric, rule in limits.items():
+    quality, perf = load_limits()
+    for metric, rule in quality.items():
         value = (summary["metrics"].get(metric) or {}).get("mean")
         if value is None:
             failures.append((metric, None, rule.get("min", rule.get("max")), "missing: no evaluator produced it"))
@@ -47,41 +59,49 @@ def check(summary: dict) -> list[tuple[str, float | None, float | None, str]]:
         elif "max" in rule and value > rule["max"]:
             failures.append((metric, value, rule["max"], f"{value:.3f} > {rule['max']}"))
 
-    # Rule 2, no regression: every task that passed in the approved version must still pass. A task in the baseline
-    # that did not run at all (deleted from the dataset, or crashed) is a failure too: missing is never a pass.
     if BASELINE.exists():
-        try:
-            base = json.loads(BASELINE.read_text(encoding="utf-8"))
-            approved = {tid for tid, ok in base["tasks"].items() if ok}
-        except (json.JSONDecodeError, KeyError, AttributeError) as e:      # a broken baseline fails closed
-            failures.append(("baseline", None, 0, f"baseline.json is unreadable ({e})"))
-            return failures
-        ran = {i["id"]: i["passed"] for i in summary["items"]}
-        regressed = sorted(t for t in approved if t in ran and not ran[t])
-        missing = sorted(t for t in approved if t not in ran)
-        if regressed or missing:
-            parts = []
-            if regressed:
-                parts.append(f"passed in {base.get('prompt_version', 'the baseline')}, failed now: {', '.join(regressed)}")
-            if missing:
-                parts.append(f"in the baseline but did not run: {', '.join(missing)}")
-            failures.append(("baseline", float(len(regressed) + len(missing)), 0,
-                             f"no regression: {len(regressed) + len(missing)} of {len(approved)} approved tasks. "
-                             + "; ".join(parts)))
+        approved = json.loads(BASELINE.read_text(encoding="utf-8"))
+        ran = {i["id"]: i for i in summary["items"]}
+        missing = [t for t in approved["tasks"] if t not in ran]
+        lost = [t for t, ok in approved["tasks"].items() if ok and t in ran and not ran[t]["passed"]]
+        if missing:
+            failures.append(("baseline", len(missing), 0, f"tasks in the baseline that did not run: {', '.join(missing)}"))
+        if lost:
+            failures.append(("baseline", len(lost), 0,
+                             f"passed in {approved.get('config', '?')} (approved), fail now: {', '.join(lost)}"))
+
+    # Challenge: the budget rule. thresholds.json has a "perf" section, e.g. {"cost_per_task": {"max": ...},
+    # "latency_p95": {"max": ...}}. The measured values are in summary["perf"] (bench.py prints them).
+    # For each rule: a missing value is a failure (fail closed), and a value above "max" is a failure.
+    # Append (metric, value, limit, "<why>") to failures.
+    measured = summary.get("perf") or {}
+    for metric, rule in perf.items():
+        value, limit = measured.get(metric), rule.get("max")
+        if value is None:
+            failures.append((metric, None, limit, "missing: the run did not measure it"))
+        elif limit is None:
+            failures.append((metric, value, None, "no 'max' in thresholds.json"))
+        elif value > limit:
+            failures.append((metric, value, limit, f"{value:.4g} > {limit}"))
     return failures
 
 
 def write_summary(summary: dict, failures: list) -> Path:
-    lines = [f"## Research eval gate: prompt {summary['prompt_version']}",
-             f"{len(summary['items'])} tasks × {summary['trials']} trials, model {summary['backend']}. "
+    cfg = (summary.get("config") or {}).get("name", "?")
+    lines = [f"## Research agent gate: configuration {cfg}, prompt {summary['prompt_version']}",
+             f"{len(summary['items'])} tasks × {summary['trials']} trials, backend {summary['backend']}. "
              + ("**Passed.**" if not failures else f"**Failed: {len(failures)} rule(s).**"), "",
              "| metric | value | limit |", "|---|---|---|"]
-    limits = {k: v for k, v in json.loads(THRESHOLDS.read_text(encoding="utf-8")).items() if not k.startswith("_")}
-    for m, rule in limits.items():
+    quality, perf = load_limits()
+    for m, rule in quality.items():
         v = (summary["metrics"].get(m) or {}).get("mean")
         bad = any(f[0] == m for f in failures)
         lim = f"≥ {rule['min']}" if "min" in rule else f"≤ {rule['max']}"
         lines.append(f"| {m} | {'—' if v is None else f'{v:.3f}'}{' ❌' if bad else ''} | {lim} |")
+    for m, rule in perf.items():
+        v = summary["perf"].get(m)
+        bad = any(f[0] == m for f in failures)
+        lines.append(f"| {m} | {'—' if v is None else f'{v:.4g}'}{' ❌' if bad else ''} | ≤ {rule['max']} |")
     for f in failures:
         if f[0] == "baseline":
             lines.append(f"\n❌ {f[3]}")
@@ -99,11 +119,13 @@ def write_summary(summary: dict, failures: list) -> Path:
     return path
 
 
-def experiment(context: RunnerContext, prompt_version: str | None = None):
+def experiment(context: RunnerContext, config_name: str | None = None):
     """The entry point that langfuse/experiment-action calls."""
-    version = prompt_version or os.environ.get("PROMPT_VERSION") or ACTIVE
+    name = config_name or os.environ.get("GATE_CONFIG") or ACTIVE
+    config = get_config(name)
+    sim_cache.reset()
     data = None if context.data is not None else local_items()   # no dataset_name in CI: the local task files
-    result, summary, _ = run(f"gate-{version}", version, TRIALS, data=data, runner=context)
+    result, summary, _ = run(f"gate-{name}", PROMPT, TRIALS, data=data, runner=context, config=config)
     failures = check(summary)
     path = write_summary(summary, failures)
     print(path.read_text(encoding="utf-8"))
@@ -117,24 +139,24 @@ def experiment(context: RunnerContext, prompt_version: str | None = None):
 def main() -> None:
     sys.stdout.reconfigure(encoding="utf-8")
     ap = argparse.ArgumentParser()
-    ap.add_argument("--prompt", help="the version to check (default: PROMPT_VERSION, or ACTIVE in research/prompts.py)")
+    ap.add_argument("--config", help="the configuration to check (default: GATE_CONFIG, or ACTIVE in research/configs.py)")
     ap.add_argument("--approve", action="store_true", help="if the gate passes, save the passing tasks as the baseline")
     a = ap.parse_args()
-    version = a.prompt or os.environ.get("PROMPT_VERSION") or ACTIVE
+    name = a.config or os.environ.get("GATE_CONFIG") or ACTIVE
     context = RunnerContext(client=get_langfuse(), data=local_items())
     try:
-        experiment(context, version)
+        experiment(context, name)
     except RegressionError as e:
         print(f"\nGATE FAILED: {e}")
         sys.exit(1)
     print("\nGATE PASSED.")
     if a.approve:
-        s = json.loads((RUNS / f"gate-{version}.json").read_text(encoding="utf-8"))
-        BASELINE.write_text(json.dumps({"prompt_version": version, "approved_run": s["created"],
+        s = json.loads((RUNS / f"gate-{name}.json").read_text(encoding="utf-8"))
+        BASELINE.write_text(json.dumps({"config": name, "prompt_version": s["prompt_version"], "approved_run": s["created"],
                                         "tasks": {i["id"]: i["passed"] for i in s["items"]}},
                                        ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
         print(f"Saved baseline.json: {sum(i['passed'] for i in s['items'])} of {len(s['items'])} tasks passed in "
-              f"{version}. Commit it: it is what the next PRs are compared to.")
+              f"{name}. Commit it: it is what the next PRs are compared to.")
 
 
 if __name__ == "__main__":
