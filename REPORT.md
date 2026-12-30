@@ -1,6 +1,6 @@
 # דוח: Token Economics לסוכן המחקר
 
-**שם:**
+**שם:** אלה בליטי
 
 כל המדידות: 30 משימות × 3 ניסיונות, `LLM_BACKEND=sim`, prompt `v4`. ה־dataset הוא `research/ofek-regression` ב־Langfuse: 20 המשימות של הערכה ו־10 המשימות שלי משיעור 4 (`m01`–`m10`).
 
@@ -135,5 +135,6 @@ https://cloud.langfuse.com/project/cmx3rb5wu02j0ad0jm12u6f3m/experiments/results
   `GATE FAILED: vital_covered: 0.847 < 0.85; task_pass_rate: 0.867 < 0.9; cost_per_task: 0.01602 > 0.008`
   (על ה־dataset שלי, ה־baseline נחסם גם על איכות. ‏`routed` עובר את שניהם.)
 - **`gate.py --config routed --approve`:** עבר. ‏`cost_per_task` ‏0.005462, ‏`latency_p95` ‏13.41, ‏`task_pass_rate` ‏0.900. נשמר `baseline.json`: 27 מתוך 30 משימות עברו ב־`routed`.
-- **PR שעבר** (`ACTIVE = "routed"`):
-- **PR שנחסם** (`ACTIVE = "haiku"`): נחסם על איכות: `must_not_say` ‏0.922 < 0.95, ‏`vital_covered` ‏0.792 < 0.85, ‏`task_pass_rate` ‏0.767 < 0.9, ועל regression מול ה־baseline המאושר: `passed in routed (approved), fail now: y01, t01, m05, m07`. ‏`cost_per_task` ו־`latency_p95` עוברים. כלומר שער התקציב לבד היה מאשר את Haiku, וזו בדיוק הסיבה שהוא רץ לצד שער האיכות.
+- הקוד של שיעור 5 נמצא בענף `lesson-05` בריפו של שיעור 4, ושני ה־PRs פתוחים מולו (`main` נשאר הגרסה שהוגשה בשיעור 4).
+- **PR שעבר** (`ACTIVE = "routed"`): https://github.com/ella6441/Advanced-AI-Engineering_04/pull/3. הבדיקה `research-agent-gate / gate` עברה ✅.
+- **PR שנחסם** (`ACTIVE = "haiku"`): https://github.com/ella6441/Advanced-AI-Engineering_04/pull/4. נחסם על איכות: `must_not_say` ‏0.922 < 0.95, ‏`vital_covered` ‏0.792 < 0.85, ‏`task_pass_rate` ‏0.767 < 0.9, ועל regression מול ה־baseline המאושר: `passed in routed (approved), fail now: y01, t01, m05, m07`. ‏`cost_per_task` ו־`latency_p95` עוברים. כלומר שער התקציב לבד היה מאשר את Haiku, וזו בדיוק הסיבה שהוא רץ לצד שער האיכות.
