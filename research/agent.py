@@ -27,7 +27,8 @@ from research.corpus import corpus
 from research.llm import build_request, make_llm
 from research.pricing import HAIKU, SONNET, cost_details
 from research.prompts import ACTIVE, first_message, system_prompt
-from research.router import needs_escalation, route
+from research.gates import pre_send_gate
+from research.router import decision_route, needs_escalation, route
 from research.tracing import get_langfuse
 
 MAX_STEPS = 6
@@ -131,8 +132,15 @@ def research(question: str, prompt_version: str = ACTIVE, seed=None, backend: st
     with lf.start_as_current_observation(as_type="agent", name="research-agent", input={"question": question},
                                          metadata={"prompt_version": prompt_version, "backend": backend,
                                                    "config": config["name"]}) as root:
-        escalated, why = False, ""
-        if config["router"] == "cascade":
+        escalated, why, decision = False, "", None
+        mode = config["router"]
+        if mode == "decision":
+            # lesson 6: a System One decision model routes; the policy (threshold, fallback) is code
+            decision = decision_route(question, lf=lf, threshold=config.get("threshold", 0.8),
+                                      fallback=config.get("fallback", "verify"))
+            mode = {"haiku": "fixed", "sonnet": "fixed", "verify": "cascade"}[decision["route"]]
+            config = {**config, "model": {"haiku": HAIKU, "sonnet": SONNET}.get(decision["route"])}
+        if mode == "cascade":
             attempts = [_attempt(question, HAIKU, config["cache"], prompt_version, seed, backend, lf)]
             first = {"question": question, "report": attempts[0]["report"], "fetched": attempts[0]["fetched"],
                      "citations": parse_citations(attempts[0]["report"])}
@@ -140,24 +148,42 @@ def research(question: str, prompt_version: str = ACTIVE, seed=None, backend: st
             if escalated:
                 attempts.append(_attempt(question, SONNET, config["cache"], prompt_version, seed, backend, lf))
         else:
-            model = route(question) if config["router"] == "rules" else config["model"]
+            model = route(question) if mode == "rules" else config["model"]
             attempts = [_attempt(question, model, config["cache"], prompt_version, seed, backend, lf)]
         final = attempts[-1]
+        gate = None
+        if config.get("gate"):
+            # the challenge: a safety gate before the answer is sent (research/gates.py)
+            def check(a):
+                res = {"report": a["report"], "fetched": a["fetched"], "citations": parse_citations(a["report"])}
+                return pre_send_gate(question, res, a["model"] == HAIKU, lf=lf)
+            gate = check(final)
+            if gate["action"] == "retry":
+                attempts.append(_attempt(question, SONNET, config["cache"], prompt_version, seed, backend, lf))
+                final = attempts[-1]
+                gate = {**check(final), "retried": True}
         # The pages the agent really opened, on the agent observation, so that a managed judge in Langfuse
         # (e.g. "Check Answer Groundedness") can map {{context}} to metadata.sources instead of to the question.
         sources = "\n\n".join(f"[{d}]\n{t}" for d, t in final["pages"].items()) or "(the agent opened no pages)"
         tokens = {k: sum(a["tokens"][k] for a in attempts) for k in attempts[0]["tokens"]}
+        d_cost = decision["cost_usd"] if decision else 0.0
+        d_time = decision["latency_s"] if decision else 0.0
+        route_meta = {k: v for k, v in (decision or {}).items() if k != "state"}
         root.update(output=final["report"], metadata={
             "prompt_version": prompt_version, "backend": backend, "config": config["name"], "sources": sources,
             "models": [a["model"] for a in attempts], "escalated": escalated, "escalation_reason": why,
-            "latency_s": round(sum(a["seconds"] for a in attempts), 3), "tokens": tokens})
+            "latency_s": round(d_time + sum(a["seconds"] for a in attempts), 3), "tokens": tokens,
+            "decision": route_meta, "gate": gate, "gate": gate})
+        if gate and gate["action"] == "review":
+            root.update(level="WARNING", status_message="held for review: " + gate["why"])
         trace_id = lf.get_current_trace_id()
 
     return {"question": question, "prompt_version": prompt_version, "config": config["name"],
             "report": final["report"], "citations": parse_citations(final["report"]),
             "fetched": final["fetched"], "searched": final["searched"],
-            "cost_usd": round(sum(a["cost"] for a in attempts), 6),
-            "latency_s": round(sum(a["seconds"] for a in attempts), 3),
+            "cost_usd": round(d_cost + sum(a["cost"] for a in attempts), 6),
+            "latency_s": round(d_time + sum(a["seconds"] for a in attempts), 3),
+            "decision": route_meta, "gate": gate,
             "tokens": tokens, "first_call_cache_read": attempts[0]["first_read"],
             "models": [a["model"] for a in attempts], "escalated": escalated, "escalation_reason": why,
             "llm_calls": sum(a["calls"] for a in attempts), "trace_id": trace_id}

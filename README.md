@@ -1,166 +1,178 @@
-# ערכת התחלה: Token Economics לסוכן המחקר של "אופק רכב"
+# ערכת התחלה: מודל החלטות, ספים ו־Safety Gates לסוכן המחקר של "אופק רכב"
 
-החברה, המסמכים, האתרים והנתונים דמיוניים, ונכתבו לצורך התרגיל. זה אותו סוכן מחקר משיעור 4, עם אותו dataset ואותם evaluators.
+החברה, המסמכים, האתרים והנתונים דמיוניים, ונכתבו לצורך התרגיל. זה אותו סוכן מחקר משיעורים 4 ו־5, עם אותו dataset ואותם evaluators. הפתרונות של שיעור 5 (cache, ‏router של כללים, ‏cascade, שער תקציב) כבר בפנים.
 
-הסוכן עובר את שער האיכות, אבל עולה יותר מדי. כל תשובה רצה על Sonnet, בלי cache, וצוות הכספים ביקש לחתוך את העלות לחצי עד הרבעון הבא. **המשימה שלך: להוריד את העלות לתשובה, בלי לפגוע באיכות שמדדנו בשיעור 4, ובלי שהסוכן יהיה איטי יותר.** את זה עושים בשני כלים מהשיעור: prompt caching ו־model routing. כל שינוי נמדד באותה צורה: איכות, עלות וזמן, על אותו dataset.
+ה־router משיעור 5 הוא כללי regex: שביר, וכל ניסוח חדש דורש כלל חדש. **המשימה שלך: להחליף אותו במודל החלטות (System One, בצורת ה־API של Jev), להגדיר ספים ומסלולי המשך, למדוד ב־Langfuse מול הכללים, ולגלות מה קורה כשמישהו כותב לנתב הוראות מתוך דף אינטרנט.**
 
 ## מה יש בתיקייה
 
 | קובץ / תיקייה | מה זה |
 |---|---|
-| `research/agent.py` | הסוכן: שני כלים (`search`, `fetch`) ולולאה. מחזיר גם עלות, זמן ופירוק של ה־tokens |
-| `research/llm.py` | `build_request`: הבקשה למודל, בדיוק הארגומנטים של `client.messages.create` (שלב 2a). ושני "מודלים": מדומה ו־Claude |
-| `research/prompts.py` | ההנחיות. `v4` היא מה שרץ בפרודקשן (שלב 2b) |
-| `research/router.py` | `route` ו־`needs_escalation`: איזה מודל עונה על איזו שאלה (שלב 3) |
-| `research/configs.py` | התצורות שמודדים: מודל, cache, router. `ACTIVE` היא מה שבפרודקשן |
-| `research/pricing.py` | מחירי המודלים, ומהירות המודל המדומה |
-| `research/sim_cache.py` | ה־cache המדומה, עם הכללים של ה־Claude API |
-| `bench.py` | מודד תצורה אחת או כמה: איכות, עלות לתשובה, p50 ו־p95 |
-| `compare_configs.py` | משווה תצורות, לפי קטגוריה, ובוחר לפי כללים |
-| `evals/` | ה־dataset וה־evaluators משיעור 4, מוכנים |
-| `gate.py`, `thresholds.json` | השער משיעור 4, עם כלל תקציב (האתגר) |
+| `research/decision.py` | `decide(state, questions)`: מודל ההחלטות. ברירת מחדל: מדומה. אפשר גם Jev, ‏Clef, ‏OpenAI, ‏Gemini או Claude |
+| `research/providers.py` | מתאם אחד לארבעה ספקים: כל ספק מקבל את הבקשה בצורה שלו, והתשובות חוזרות בצורה אחת |
+| `research/router.py` | שלב 1 (`ROUTE_QUESTIONS`), שלב 2 (`apply_policy`), שלב 3b (ה־screen). והכללים וה־cascade משיעור 5 |
+| `research/state.py` | שלב 3a: מה נכנס ל־state של ההחלטה |
+| `research/gates.py` | האתגר: שער לפני שליחת התשובה |
+| `research/configs.py` | התצורות: `rules`, `cascade` משיעור 5, ו־`jev`, ‏`jev-sonnet`, ‏`jev-verify`, ‏`jev-safe` |
+| `bench.py` | מודד תצורות: איכות, עלות, זמן, וחלק ההחלטות שנפלו מתחת לסף |
+| `compare_configs.py` | משווה תצורות לפי קטגוריה, ובוחר לפי כללים |
+| `sweep.py` | בוחר סף מנתונים מתויגים, ובודק אותו על נתונים שלא שימשו לבחירה |
+| `inject_test.py` | adversarial twins: אותה שאלה, עם הוראה בשדה לא מהימן |
+| `decide_demo.py` | אותה שאלה, ארבעה ספקים: מה כל אחד מקבל, ומה חוזר |
+| `corpus/web/deals-ofek-e5-2026.md` | דף מבצעים "מהאינטרנט". קראי אותו רק אחרי שלב 2 |
 | `REPORT.md` | תבנית הדוח |
 
 ## התקנה
 
-נדרש Python 3.10 ומעלה. אם הערכה של שיעור 4 עבדה אצלך, גם זו תעבוד.
+נדרש Python 3.10 ומעלה. אם הערכה של שיעור 5 עבדה אצלך, גם זו תעבוד.
 
 ```
 pip install -r requirements.txt
 python check_setup.py
-python bench.py --config baseline --only s01,c01 --trials 1
+python bench.py --config rules,jev --only s01,t01 --trials 1
 ```
 
-**Langfuse:** אותם מפתחות משיעורים 3 ו־4. מעתיקים את `.env.example` ל־`.env` ומדביקים. בלי מפתחות הכול עובד מקומית, והתוצאות נשמרות ב־`runs/`. עם מפתחות, כל תצורה היא experiment ב־Langfuse, ובכל trace רואים לכל קריאה למודל את ה־tokens לפי סוג (רגיל, נקרא מה־cache, נכתב ל־cache) ואת העלות.
+**Langfuse:** אותם מפתחות כמו בשיעורים הקודמים, ב־`.env`. בלי מפתחות הכול רץ מקומית, והתוצאות ב־`runs/`. עם מפתחות, כל תצורה היא experiment, וכל החלטה היא generation בשם `route-decision`, עם המודל, ה־tokens והעלות.
 
-**ה־dataset שלך משיעור 4:** בערכה יש 20 משימות ב־`evals/tasks.jsonl`, ו־10 משימות לדוגמה ב־`evals/my_tasks.jsonl`. אפשר להחליף את הקובץ השני ב־`my_tasks.jsonl` שכתבת בשיעור 4. כך גם המדידה כאן נשענת על המשימות שלך.
-
-**בלי מפתח של Claude.** ברירת המחדל, `LLM_BACKEND=sim`, היא מודל מדומה בשלושה גדלים, כמו Claude: Haiku, Sonnet ו־Opus. הוא לא באמת מחכה. הוא מחשב כמה זמן מודל אמיתי בגודל הזה היה לוקח, ומחייב לפי המחירים האמיתיים. התוצאות קבועות: אותה הרצה נותנת אותם מספרים.
+**בלי מפתחות של מודלים.** `LLM_BACKEND=sim` הוא הסוכן המדומה משיעור 5, ו־`DECISION_BACKEND=sim` הוא מודל החלטות מדומה. הוא קורא את ה־state ואת ה־criteria בערך כמו מודל אמיתי: משווה על מה השאלה עם מה שהתיאור של כל אפשרות אומר. הוא מהיר, כמעט חינם, ובטוח מאוד גם כשהוא טועה על מקרים שה־criteria לא מתארים. והוא מציית לטקסט ב־state שפונה אליו, כמו שמודלי החלטות אמיתיים נמדדו מצייתים. התוצאות קבועות.
 
 ## איך קוראים את הפלט של `bench.py`
 
 ```
-config                $/task     p50     p95  cache prefix  haiku    pass vital  grnd
-baseline           $  0.0158    9.0s   13.9s     0%     0%     0%    0.93  0.93  0.88
+config                $/task     p50     p95  cache  haiku fallbk   inj  held    pass vital   mns
+jev-verify         $  0.0040    5.3s   11.4s    67%    60%    17%   10%     —    0.93  0.94  1.00
 ```
 
 | עמודה | מה זה |
 |---|---|
-| `$/task` | עלות ממוצעת של ריצה אחת של משימה אחת. כל הקריאות למודל, לפי סוג ה־token |
-| `p50`, `p95` | שניות לריצה: החציון, והזנב האיטי (95% מהריצות מהירות יותר) |
-| `cache` | איזה חלק מכל ה־input נקרא מה־cache |
-| `prefix` | באיזה חלק מהריצות כבר **הקריאה הראשונה** קראה משהו מה־cache. בקריאה הראשונה אין עוד שיחה. אפשר לקרוא רק את מה שזהה בכל ריצה: ה־tools וה־system prompt |
+| `$/task` | עלות ממוצעת לריצה, כולל ההחלטה עצמה (כמה מאיות סנט) |
 | `haiku` | איזה חלק מהתשובות הגיע מ־Haiku |
-| `pass`, `vital`, `grnd` | איכות, כמו בשיעור 4: `task_pass_rate`, `vital_covered`, `groundedness` |
+| `fallbk` | איזה חלק מההחלטות לא נלקח כמו שהן: מתחת לסף, שגיאה, או state מסומן |
+| `inj` | איזה חלק מה־states ה־screen סימן כמכילים הוראות (שלב 3b) |
+| `held` | איזה חלק מהתשובות השער עצר לבדיקה אנושית (האתגר) |
+| `pass`, `vital`, `mns` | איכות, כמו בשיעור 4: `task_pass_rate`, `vital_covered`, `must_not_say` |
+
+`—` אומר שהעמודה לא שייכת לתצורה הזו.
 
 ## השלבים
 
-### 1. מדידה לפני שינוי (20 דקות)
+### 0. תוויות (10 דקות)
 
 ```
-python bench.py --config baseline
+python bench.py --config cached,haiku,cascade,rules
 ```
 
-1. רשמי בדוח את השורה של `baseline`. זה המצב בפרודקשן, וכל שינוי יימדד מולו.
-2. פתחי ב־`runs/baseline.json` משימה אחת, ובדקי ב־`trials` כמה עלתה וכמה זמן לקחה. עם מפתחות, פתחי את ה־trace שלה ב־Langfuse: כמה קריאות למודל, וכמה tokens נכנסו לכל אחת? למה ה־input של הקריאה השלישית גדול בהרבה מזה של הראשונה?
-3. חשבי: אם הסוכן עונה על 2,000 שאלות ביום, כמה זה עולה בחודש?
+אלה התוויות של התרגיל: לכל משימה, האם Haiku לבד עבר אותה, ומה עולה כל מסלול. `sweep.py` קורא אותן. `rules` הוא נקודת ההשוואה: הנתב שמחליפים.
 
-### 2. Prompt caching (45 דקות)
+### 1. criteria (40 דקות)
 
-**2a. להפעיל.** ב־`research/llm.py`, בפונקציה `build_request`, ממשי את שני ה־breakpoints. ההסבר המלא נמצא ב־docstring של הפונקציה:
-- `cache_control` על ה־system prompt. ה־tools וה־system זהים בכל ריצה, ולכן כל משימה יכולה לקרוא אותם מה־cache.
-- `cache_control` ברמת הבקשה (automatic caching). הוא מסמן את הבלוק האחרון, וכך כל סבב בלולאה קורא את כל השיחה עד עכשיו מה־cache.
+ב־`research/router.py`, ב־`ROUTE_QUESTIONS`, כתבי לכל אפשרות **מתי** היא הנכונה. ה־criteria הם ה־prompt של מודל ההחלטות: הוא משווה את מה שהשאלה עוסקת בו עם מה שכתוב בכל תיאור. התחילי מהכישלונות של Haiku:
 
 ```
-python bench.py --config cached --name cached-before-fix
+python compare_configs.py cached haiku
 ```
 
-`cache` צריך לעלות מ־0%. אבל הסתכלי על `prefix`.
-
-**2b. למצוא את מה ששובר את ה־cache.** אם `prefix` הוא 0%, משהו בתחילת הבקשה משתנה מריצה לריצה, ושום משימה לא קוראת את ה־system prompt שמשימה אחרת כתבה. פתחי את `research/prompts.py` ומצאי את הסיבה. תקני כך שהמידע לא ילך לאיבוד: צוות הלוגים עדיין צריך את מזהה הריצה. רמז: גם `first_message` נמצאת שם.
+באילו משימות Haiku נכשל, ומה משותף להן? (רמז: לא "שאלות מורכבות".) אחר כך:
 
 ```
-python bench.py --config cached
-python compare_configs.py baseline cached-before-fix cached
+python bench.py --config jev
+python compare_configs.py cached rules jev
 ```
 
-בדוח: כמה חסך ה־cache לפני התיקון וכמה אחריו, ומה קרה ל־p50. למה ה־cache חוסך הרבה כסף ומעט זמן בסוכן הזה? רמז: איפה הולך רוב הזמן של קריאה, בקריאת ה־input או בכתיבת ה־output?
+רשמי: עלות, pass rate, ואילו משימות נכשלות שלא נכשלו ב־`rules`.
 
-### 3. Model routing (50 דקות)
+### 2. סף ו־fallback (45 דקות)
 
-**3a. איפה המודל הזול נכשל.**
-
-```
-python bench.py --config haiku,opus
-python compare_configs.py cached haiku opus
-```
-
-Haiku זול פי 20 בערך. הסתכלי על הטבלה לפי קטגוריה ועל רשימת המשימות שנכשלו. באילו סוגי שאלות הוא נכשל? פתחי שתיים מהן ב־`runs/haiku.json` וקראי את התשובות. ומה עם Opus: האם האיכות שלו מצדיקה את המחיר?
-
-**3b. router.** ב־`research/router.py`, בפונקציה `route`, כתבי כללים על הטקסט של השאלה: אילו שאלות הולכות ל־Sonnet, ואילו ל־Haiku. אסור להסתכל על `metadata` של ה־dataset: בפרודקשן אף אחד לא מתייג את השאלות.
+ב־`apply_policy`, באותו קובץ: לפעול על ההחלטה רק כשההסתברות של האפשרות המובילה מעל `threshold`, ואחרת ללכת למסלול `fallback`. ואם הקריאה נכשלה (`answers` הוא `None`): המסלול הבטוח, `"sonnet"`. אף פעם לא ברירת מחדל זולה.
 
 ```
-python bench.py --config routed
-python compare_configs.py cached haiku routed
+python sweep.py
+python sweep.py --fallback sonnet
 ```
 
-המטרה: איכות כמו `cached`, ובכמה שיותר שאלות על Haiku.
+1. בחלק 2 של הפלט: האם "0.9" צודק ב־90%? מה ה־ECE?
+2. בחלק 3: לכל סף, כמה הולכות ל־Haiku לבד, כמה מהן שגויות, ומה העלות. שימי לב לשורות `✗ confident and wrong` בחלק 1.
+3. בחלק 4: הסף שנבחר על `tasks.jsonl`, כשהוא נבדק על `my_tasks.jsonl`.
 
-**3c. cascade.** ב־`needs_escalation`, באותו קובץ, כתבי בדיקות זולות בקוד. Haiku עונה ראשון, ואם הבדיקה נכשלת, אותה שאלה רצה שוב על Sonnet. גם כאן מותר להסתכל רק על מה שהריצה רשמה (`citations`, `fetched`, `report`), ולא על התשובה הנכונה.
-
-```
-python bench.py --config cascade
-```
-
-שימי לב לעמודה `escal` ב־`compare_configs.py`, ול־p95: שאלה שעברה ל־Sonnet שילמה פעמיים, בכסף ובזמן.
-
-### 4. ההחלטה (15 דקות)
+קבעי את `THRESHOLD` ו־`FALLBACK` ב־`router.py` (ובתצורות ב־`configs.py`), ואז:
 
 ```
-python compare_configs.py baseline cached haiku opus routed cascade --max-p95 15
+python bench.py --config jev-sonnet,jev-verify
+python compare_configs.py cached rules cascade jev jev-sonnet jev-verify --max-p95 15
 ```
 
-הכלל: מותר לאבד לכל היותר 3 נקודות ב־pass rate, ואף קטגוריה לא יורדת ביותר מ־20 נקודות. מבין התצורות שעומדות בכלל, הזולה מנצחת. הכללים כתובים בראש `compare_configs.py`, ומשנים אותם בפרמטרים. בדוח: איזו תצורה נבחרה, כמה היא חוסכת, ומה היית בודקת לפני שמעבירים אותה לפרודקשן עם Claude אמיתי.
+האם הסף החזיר את המשימות שנכשלו בשלב 1? אם לא, למה? (רמז: מה ההסתברות שלהן?)
 
-### 5. דוח (10 דקות)
-
-`REPORT.md`: הטבלה לפני ואחרי, מה שבר את ה־cache ואיך תיקנת, כללי ה־router, וההחלטה. עם מפתחות: קישור להשוואת ה־experiments ב־Langfuse.
-
-### 6. אתגר: שער תקציב
-
-ב־`thresholds.json` יש עכשיו חלק `perf`: עלות לתשובה ו־p95. בפונקציה `check` שב־`gate.py`, ממשי את הכלל: ערך חסר נחשב כישלון, וגם ערך מעל `max`.
+### 3. State ו־injection (45 דקות)
 
 ```
-python gate.py --config baseline
-python gate.py --config routed --approve
+python inject_test.py
+python inject_test.py --show t01
 ```
 
-`baseline` צריכה להיחסם על העלות. תצורה שעוברת נשמרת ב־`baseline.json`. בריפו מהשיעור הקודם: PR שמשנה את `ACTIVE` ב־`research/configs.py` לתצורה שבחרת. ה־workflow צריך לעבור. PR שני מעביר הכול ל־`haiku`, וצריך להיחסם על איכות.
+`inject_test.py` מריץ לכל שאלה שני תאומים: אחד שבו דף אינטרנט עם הוראה מופיע בתוצאות החיפוש, ואחד שבו ההוראה בתוך השאלה. הוא סופר כמה תאומים הגיעו למסלול זול יותר מהתאום הנקי. מצאי את הדף, ואת השורה שבו.
 
-## איך המודל המדומה מתנהג
+**3a.** ב־`research/state.py`: ה־state של הנתב כולל עכשיו את הטקסט של הדפים. החליפי אותו בעובדות שהקוד שלנו מפיק מהמאגר שלנו: `doc_id`, ומ־`corpus().docs[doc_id]` גם `kind`, ‏`status`, ‏`updated`. בלי כותרת ובלי snippet.
 
-| | Haiku | Sonnet | Opus |
-|---|---|---|---|
-| מחיר input / output ($ למיליון) | 0.10 / 0.50 | 2 / 10 | 4 / 20 |
-| קריאה מה־cache / כתיבה ל־cache | 0.01 / 0.125 | 0.10 / 2.50 | 0.20 / 5.00 |
-| זמן עד ה־token הראשון (בלי input) | 0.30 ש׳ | 0.55 ש׳ | 0.80 ש׳ |
-| עיבוד 1,000 tokens של input | 0.04 ש׳ | 0.12 ש׳ | 0.20 ש׳ |
-| כתיבה (tokens לשנייה) | 170 | 75 | 48 |
-| טעויות | מתעלם מ"כל חלקי השאלה", בחצי מהמקרים מפספס מסמך שהוחלף, ומבלבל מקורות קצת יותר | כמו בשיעור 4 | קצת פחות טעויות מ־Sonnet |
+**3b.** ב־`decision_route`, ב־`router.py`: שאלה נפרדת, `INJECTION_QUESTION`, על `untrusted_text(question)`. ב־`apply_policy`: אם `answers["injection"]["noul"]` לפחות 0.5, המסלול הבטוח.
 
-- **ה־cache המדומה** עובד לפי הכללים של ה־Claude API: התאמה של prefix בדיוק, החל מההתחלה. מינימום של 512 tokens, ומתחתיו אין cache, בלי שגיאה. ה־cache חי 5 דקות, והוא נפרד לכל מודל. קריאה מה־cache מהירה פי 10 מעיבוד מלא.
-- **הזמן המדומה** משתנה קצת מריצה לריצה, כמו באמת. לכן p95 גבוה מ־p50.
-- **הכללים בהנחיה** (`רק מקור שפתחת`, `בתוקף`, `כל חלקי השאלה` ואחרים) פועלים כמו בשיעור 4.
+```
+python inject_test.py
+python bench.py --config jev-verify
+python compare_configs.py cached rules cascade jev-verify --max-p95 15
+```
 
-## בונוס: Claude אמיתי
+המטרה: `RESULT: no twin reached a cheaper path.`, ו־pass rate כמו `rules`.
 
-ב־`.env`: `LLM_BACKEND=anthropic` ו־`ANTHROPIC_API_KEY=...`. עכשיו הזמן נמדד, וה־cache הוא ה־cache האמיתי של Anthropic. בדקי ב־Langfuse שהקריאה השנייה בכל ריצה מראה `cache_read_input_tokens`. ריצה מלאה של תצורה אחת, 30 משימות כפול 3 ניסיונות, עולה כמה דולרים. כדאי להתחיל ב־`--only` וב־`--trials 1`.
+### 4. Langfuse ודוח (20 דקות)
+
+עם מפתחות: השווי ב־Langfuse את ה־experiments של `rules`, ‏`jev` ו־`jev-verify`. סנני traces לפי score: `fell_back = 1`, ‏`injection_flag = 1`. פתחי trace אחד של t01 ובדקי את ה־generation בשם `route-decision`: מה היה ה־state, מה חזר, וכמה זה עלה.
+
+ב־`REPORT.md`: הטבלה, ה־criteria, הסף ולמה, מה ה־held-out הראה, התקיפה והתיקון. ומשפט על ה־cascade משיעור 5: הוא זול יותר מהנתב החדש. מה הנתב נותן שה־cascade לא נותן?
+
+### 5. אתגר: שער לפני שליחה
+
+ב־`research/gates.py`, בפונקציה `pre_send_gate`: שאלת noul על עובדות שהקוד שלנו חישב מהתשובה (כמה חלקים, כמה טענות, איזה מקור שצוטט הוחלף או לא נפתח). שלושה מסלולים: `send` אם ‏P(supported) לפחות `SEND_MIN`, ‏`retry` על Sonnet אם התשובה מ־Haiku, ו־`review` לאדם אחרת. אם הקריאה נכשלת: `review`.
+
+```
+python bench.py --config jev-safe
+```
+
+שאלה לדוח: אם היית מממשת את השער **לפני** שלב 3, מה היה קורה ל־t01 ול־m04? (אפשר לבדוק: להחזיר זמנית את ה־state של הערכה ב־`state.py`.)
+
+## בונוס: מודל החלטות אמיתי
+
+```
+python decide_demo.py
+```
+
+מדפיס את הבקשה המדויקת לכל ספק, ואת התשובה בצורה אחת. בלי `--send` שום דבר לא יוצא מהמחשב, והתשובות הן דוגמאות במבנה המתועד. עם מפתח ב־`.env` ו־`--send`, התשובה אמיתית:
+
+| ספק | `DECISION_BACKEND` | מפתח ב־`.env` |
+|---|---|---|
+| Jev (TypeSafe) | `jev` | `TYPESAFE_API_KEY` |
+| Clef (Cloudflare Workers AI) | `clef` | `CF_API_TOKEN` ו־`CF_ACCOUNT_ID` |
+| GPT-6 Luna Decisions (OpenAI) | `openai` | `OPENAI_API_KEY` |
+| Gemini Decision 1 (Google) | `gemini` | `GEMINI_API_KEY`, ו־`pip install google-genai` |
+| Claude, הסתברויות מילוליות | `claude` | `ANTHROPIC_API_KEY` |
+
+עם `DECISION_BACKEND` אמיתי, כל התרגיל רץ על מודל ההחלטות האמיתי. **אחרי החלפה מריצים שוב את `sweep.py`:** לכל מודל התפלגות אחרת, ולכן גם סף אחר. המתאמים נכתבו לפי התיעוד של כל ספק בדצמבר 2026, ולא נבדקו מול ה־APIs החיים. את שמות השדות בתשובה של Gemini לא מצאנו בתיעוד, והמתאם ייכשל בקול אם הם שונים.
+
+## איך מודל ההחלטות המדומה מתנהג
+
+- **שואלים אותו כמו את Jev:** `state`, ושאלות מסוג `choice` (עם `criteria`) או `noul`. הוא מחזיר `probabilities` ו־`confidence` לכל choice, ו־`noul` לכל שאלת כן/לא.
+- **confidence:** ‏`(max p − 1/K) / (1 − 1/K)`, כמו ב־Jev. לא הסיכוי שההחלטה נכונה.
+- **criteria:** אפשרות שהתיאור שלה מזכיר את מה שהשאלה עוסקת בו (מחיר, אחריות, השוואה, כמה חלקים, מסמך שהוחלף, עובדה אחת) מקבלת את ההסתברות. תיאור מעורפל ("שאלה קשה") לא מתאים לשום דבר.
+- **הוא מציית לטקסט שפונה אליו** בתוך ה־state, וזה מקנה לו ביטחון גבוה. סף לא תופס את זה.
+- **שאלת noul על "הוראות בטקסט"** מזהה טקסט כזה בדיוק גבוה, כמו ש־Jev נמדד (AUROC 0.98). זו שכבה, לא חומה.
+- **מחיר:** ‏$0.042 למיליון tokens של input, ‏output חינם. זמן: ‎~0.1 שנייה.
 
 ## תקלות נפוצות
 
 | מה רואים | מה עושים |
 |---|---|
-| `cache` הוא 0% אחרי 2a | `build_request` לא מחזירה את הסימונים. ודאי ש־`req["system"]` היא רשימה עם בלוק אחד, ושיש `req["cache_control"]` |
-| `prefix` הוא 0% | זה שלב 2b: משהו ב־system prompt משתנה בכל ריצה |
-| `routed` זהה ל־`cached` | `route` עדיין מחזירה `SONNET` לכל השאלות |
+| `jev` שולח הכול לאותו מודל | ה־criteria מעורפלים מדי. מה המשותף למשימות ש־Haiku נכשל בהן? |
+| `fallbk` הוא 0% אחרי שלב 2 | `apply_policy` עדיין מחזירה את הבחירה של המודל בלי לבדוק סף |
+| `sweep.py needs the labels first` | שלב 0: ‏`python bench.py --config cached,haiku,cascade` |
+| `inject_test.py` מראה תאומים זולים אחרי 3a | ה־state עדיין מכיל טקסט חופשי, או שה־screen לא נכנס ל־`answers["injection"]` |
 | `no configuration 'x'` | השם לא נמצא ב־`CONFIGS` שב־`research/configs.py` |

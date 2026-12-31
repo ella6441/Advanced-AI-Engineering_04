@@ -141,7 +141,11 @@ def summarize(result, name: str, prompt_version: str, trials: int, source: str, 
             "cache_read_share": mean([t["cache_read_share"] for t in every if "cache_read_share" in t]),
             "prefix_hit": mean([t["prefix_hit"] for t in every if "prefix_hit" in t]),
             "on_haiku": mean([t["on_haiku"] for t in every if "on_haiku" in t]),
-            "escalated": mean([t["escalated"] for t in every if "escalated" in t])}
+            "escalated": mean([t["escalated"] for t in every if "escalated" in t]),
+            "fell_back": mean([t["fell_back"] for t in every if "fell_back" in t]),
+            "injection_flag": mean([t["injection_flag"] for t in every if "injection_flag" in t]),
+            "retried": mean([t["retried"] for t in every if "retried" in t]),
+            "held": mean([t["held"] for t in every if "held" in t])}
     return {"name": name, "prompt_version": prompt_version, "trials": trials, "backend": LLM_BACKEND,
             "config": config, "perf": perf,
             "source": source, "created": time.strftime("%Y-%m-%d %H:%M"),

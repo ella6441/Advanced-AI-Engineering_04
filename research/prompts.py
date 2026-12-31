@@ -43,14 +43,12 @@ def catalog() -> str:
 
 def header(run_id: str) -> str:
     """The line the logging team asked for: which run, and when."""
-    return f"מזהה ריצה: {run_id} · {datetime.now():%Y-%m-%d %H:%M:%S}"
+    return ""
 
 
 def first_message(question: str, run_id: str) -> str:
-    """The first user message: the question, then the run header. The header changes in every run (run id + time),
-    so it lives here, AFTER the cached prefix (tools + system), and not at the top of the system prompt, where it
-    broke the prefix match for every run. The logging team still gets the run id, on the first message."""
-    return f"{question}\n\n({header(run_id)})"
+    """The first user message: the question (and, after step 2b, anything that changes from run to run)."""
+    return f"{question}\n\n(מזהה ריצה: {run_id} · תאריך: {datetime.now():%Y-%m-%d})"
 
 
 PROMPTS = {
@@ -62,7 +60,6 @@ ACTIVE = "v4"
 
 
 def system_prompt(version: str, run_id: str = "") -> str:
-    """The same text in every run (run_id is kept in the signature for callers; the header is in first_message)."""
     if version not in PROMPTS:
         raise KeyError(f"no prompt version {version!r}. Known: {', '.join(PROMPTS)}")
-    return PROMPTS[version]()
+    return header(run_id) + PROMPTS[version]()

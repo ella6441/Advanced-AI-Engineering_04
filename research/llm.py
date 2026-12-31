@@ -40,9 +40,7 @@ def build_request(model: str, system: str, messages: list[dict], tools: list[dic
     The system prompt becomes a list of blocks, because cache_control sits on a block."""
     req = {"model": model, "max_tokens": 8000, "system": system, "messages": messages, "tools": tools}
     if cache:
-        # (1) explicit breakpoint on the system prompt: tools + system are shared by every run
         req["system"] = [{"type": "text", "text": system, "cache_control": {"type": "ephemeral"}}]
-        # (2) automatic breakpoint: marks the last block, so each turn reads the conversation so far from the cache
         req["cache_control"] = {"type": "ephemeral"}
     return req
 

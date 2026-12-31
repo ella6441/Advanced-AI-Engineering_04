@@ -59,4 +59,21 @@ if LLM_BACKEND == "anthropic":
 else:
     print("  · LLM_BACKEND=sim: the simulated agent and judges. No key and no cost.")
 
+print("\nDecision model")
+from research.decision import DECISION_BACKEND  # noqa: E402
+from research.providers import KEYS  # noqa: E402
+if DECISION_BACKEND == "sim":
+    print("  · DECISION_BACKEND=sim: the simulated decision model. No key and no cost.")
+elif DECISION_BACKEND in KEYS:
+    line(bool(os.environ.get(KEYS[DECISION_BACKEND])), f"{KEYS[DECISION_BACKEND]} is set", "set it in .env")
+    if DECISION_BACKEND == "clef":
+        line(bool(os.environ.get("CF_ACCOUNT_ID")), "CF_ACCOUNT_ID is set", "set it in .env")
+    if DECISION_BACKEND == "gemini":
+        line(importlib.util.find_spec("google.genai") is not None, "google-genai package", "pip install google-genai")
+    print("  · not tested by the course staff against the live API: python decide_demo.py shows the request first.")
+elif DECISION_BACKEND == "claude":
+    line(bool(os.environ.get("ANTHROPIC_API_KEY")), "ANTHROPIC_API_KEY is set", "set it in .env")
+else:
+    line(False, f"DECISION_BACKEND={DECISION_BACKEND!r}", "use sim, jev, clef, openai, gemini or claude")
+
 print("\n" + ("Ready." if ok else "Fix the ✗ lines and run again."))

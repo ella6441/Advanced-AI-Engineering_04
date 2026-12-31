@@ -70,19 +70,12 @@ def check(summary: dict) -> list[tuple[str, float | None, float | None, str]]:
             failures.append(("baseline", len(lost), 0,
                              f"passed in {approved.get('config', '?')} (approved), fail now: {', '.join(lost)}"))
 
-    # Challenge: the budget rule. thresholds.json has a "perf" section, e.g. {"cost_per_task": {"max": ...},
-    # "latency_p95": {"max": ...}}. The measured values are in summary["perf"] (bench.py prints them).
-    # For each rule: a missing value is a failure (fail closed), and a value above "max" is a failure.
-    # Append (metric, value, limit, "<why>") to failures.
-    measured = summary.get("perf") or {}
     for metric, rule in perf.items():
-        value, limit = measured.get(metric), rule.get("max")
+        value = summary["perf"].get(metric)
         if value is None:
-            failures.append((metric, None, limit, "missing: the run did not measure it"))
-        elif limit is None:
-            failures.append((metric, value, None, "no 'max' in thresholds.json"))
-        elif value > limit:
-            failures.append((metric, value, limit, f"{value:.4g} > {limit}"))
+            failures.append((metric, None, rule["max"], "missing: the run has no such measurement"))
+        elif value > rule["max"]:
+            failures.append((metric, value, rule["max"], f"{value:.4g} > {rule['max']}"))
     return failures
 
 

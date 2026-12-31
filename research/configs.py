@@ -1,25 +1,30 @@
 """The configurations bench.py measures. A configuration is everything about how the agent runs that is not
-the prompt: which model, whether the prompt cache is on, and whether a router picks the model.
+the prompt: which model, whether the prompt cache is on, and who picks the model.
 
-    python bench.py --config baseline
-    python bench.py --config cached,routed
+    python bench.py --config rules,jev
+    python bench.py --config jev-sonnet,jev-verify,jev-safe
 
-Add your own: a new entry here, then python bench.py --config <name>.
+Add your own: a new entry here, then python bench.py --config <name>. For a threshold sweep without running the
+agent, use sweep.py.
 """
 from research.pricing import HAIKU, OPUS, SONNET
 
 CONFIGS = {
-    # what runs in production today: Sonnet for everything, no cache
+    # lesson 5
     "baseline": {"model": SONNET, "cache": False, "router": None},
-    # the same, with the prompt cache (step 2)
     "cached":   {"model": SONNET, "cache": True,  "router": None},
-    # one model for everything: the cheap one and the strong one (step 3: where does each fail?)
     "haiku":    {"model": HAIKU,  "cache": True,  "router": None},
     "opus":     {"model": OPUS,   "cache": True,  "router": None},
-    # route(question) in research/router.py picks Haiku or Sonnet before running (step 3a)
-    "routed":   {"model": None,   "cache": True,  "router": "rules"},
-    # Haiku first; needs_escalation() decides whether to run again on Sonnet (step 3b)
+    "rules":    {"model": None,   "cache": True,  "router": "rules"},      # lesson 5's "routed": regex rules
     "cascade":  {"model": None,   "cache": True,  "router": "cascade"},
+    # lesson 6: a decision model routes. threshold: the probability an option needs before the code acts on it
+    # alone. fallback: the path below the threshold ("sonnet" or "verify" = Haiku, checked, Sonnet if it fails).
+    "jev":        {"model": None, "cache": True, "router": "decision", "threshold": 0.0, "fallback": "sonnet"},
+    "jev-sonnet": {"model": None, "cache": True, "router": "decision", "threshold": 0.85, "fallback": "sonnet"},
+    "jev-verify": {"model": None, "cache": True, "router": "decision", "threshold": 0.85, "fallback": "verify"},
+    # the challenge: the same, plus a safety gate on the answer before it is sent (research/gates.py)
+    "jev-safe":   {"model": None, "cache": True, "router": "decision", "threshold": 0.85, "fallback": "verify",
+                   "gate": True},
 }
 
 
@@ -29,4 +34,4 @@ def get_config(name: str) -> dict:
     return {"name": name, **CONFIGS[name]}
 
 # What runs in production. The gate checks this one; changing it is the change a PR proposes.
-ACTIVE = "baseline"
+ACTIVE = "rules"

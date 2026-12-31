@@ -1,9 +1,9 @@
 """Measures one or more configurations of the agent on the dataset: quality, cost and time, in one run.
 
     python bench.py --config baseline
-    python bench.py --config cached,haiku,routed
-    python bench.py --config cached --name cached-before-fix     # keep this result under another name
-    python bench.py --config routed --only s01,c01 --trials 1     # a quick look at two tasks
+    python bench.py --config rules,jev,jev-verify
+    python bench.py --config jev --name jev-step1                 # keep this result under another name
+    python bench.py --config jev --only s01,t01 --trials 1        # a quick look at two tasks
 
 Each configuration is a Langfuse experiment (with keys in .env) and a file runs/<name>.json, which
 compare_configs.py reads. The configurations are in research/configs.py. Every configuration starts with a cold
@@ -27,13 +27,14 @@ def line(s: dict) -> str:
     q = lambda k: (m.get(k) or {}).get("mean")          # noqa: E731
     fmt = lambda v, f: "—" if v is None else format(v, f)  # noqa: E731
     return (f"{s['name']:18} ${fmt(p['cost_per_task'], '.4f'):>8} {fmt(p['latency_p50'], '.1f'):>6}s "
-            f"{fmt(p['latency_p95'], '.1f'):>6}s {fmt(p['cache_read_share'], '.0%'):>6} {fmt(p['prefix_hit'], '.0%'):>6} "
-            f"{fmt(p['on_haiku'], '.0%'):>6}   {fmt(q('task_pass_rate'), '.2f'):>5} {fmt(q('vital_covered'), '.2f'):>5} "
-            f"{fmt(q('groundedness'), '.2f'):>5}")
+            f"{fmt(p['latency_p95'], '.1f'):>6}s {fmt(p['cache_read_share'], '.0%'):>6} "
+            f"{fmt(p['on_haiku'], '.0%'):>6} {fmt(p.get('fell_back'), '.0%'):>6} {fmt(p.get('injection_flag'), '.0%'):>5} "
+            f"{fmt(p.get('held'), '.0%'):>5}   {fmt(q('task_pass_rate'), '.2f'):>5} {fmt(q('vital_covered'), '.2f'):>5} "
+            f"{fmt(q('must_not_say'), '.2f'):>5}")
 
 
-HEAD = (f"{'config':18} {'$/task':>9} {'p50':>7} {'p95':>7} {'cache':>6} {'prefix':>6} {'haiku':>6}   "
-        f"{'pass':>5} {'vital':>5} {'grnd':>5}")
+HEAD = (f"{'config':18} {'$/task':>9} {'p50':>7} {'p95':>7} {'cache':>6} {'haiku':>6} {'fallbk':>6} {'inj':>5} "
+        f"{'held':>5}   {'pass':>5} {'vital':>5} {'mns':>5}")
 
 
 def main() -> None:
@@ -67,9 +68,11 @@ def main() -> None:
     for s in rows:
         print(line(s))
     print("\n$/task: average cost of one run of one task.  p50 / p95: seconds per run (median, slow tail).\n"
-          "cache: share of input tokens read from the cache.  prefix: share of runs whose FIRST call already read\n"
-          "from the cache.  haiku: share of answers that came from Haiku.  pass / vital / grnd: quality (lesson 4).\n"
-          "Compare configurations: python compare_configs.py " + " ".join(names if len(names) > 1 else ["baseline", names[0]]))
+          "cache: share of input tokens read from the cache.  haiku: share of answers that came from Haiku.\n"
+          "fallbk: the router's decision was below the threshold (or failed, or the screen flagged the state).\n"
+          "inj: the injection screen flagged the state.  held: the safety gate sent the answer to a person.\n"
+          "pass / vital / mns (must_not_say): quality (lesson 4). — : not part of this configuration.\n"
+          "Compare configurations: python compare_configs.py " + " ".join(names if len(names) > 1 else ["rules", names[0]]))
 
 
 if __name__ == "__main__":

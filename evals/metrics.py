@@ -8,7 +8,8 @@ METRICS = [
     ("citations_fetched", "higher"), ("primary_share", "higher"), ("must_not_say", "higher"),
     ("abstained", "lower"), ("n_claims", "info"), ("cost_usd", "lower"),
     ("latency_s", "lower"), ("cache_read_share", "higher"), ("prefix_hit", "higher"),
-    ("on_haiku", "info"), ("escalated", "info"),
+    ("on_haiku", "info"), ("escalated", "info"), ("fell_back", "info"), ("route_p", "info"),
+    ("injection_flag", "info"), ("retried", "info"), ("held", "info"),
 ]
 
 

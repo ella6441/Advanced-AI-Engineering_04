@@ -127,5 +127,32 @@ def routing(*, output, **kwargs):
                        comment=output.get("escalation_reason", ""))]
 
 
+def decision(*, output, **kwargs):
+    """Lesson 6, the decision-model router. Only on runs a decision model routed.
+    fell_back: 1.0 if no option reached the threshold (or the call failed, or the screen flagged the state).
+    route_p: the probability of the option the model chose. injection_flag: 1.0 if the screen said "instructions"."""
+    d = output.get("decision") or {}
+    if not d:
+        return []
+    out = [Evaluation(name="fell_back", value=0.0 if d["route"] == d.get("choice") else 1.0, comment=d["why"])]
+    if d.get("probabilities"):
+        out.append(Evaluation(name="route_p", value=max(d["probabilities"].values()),
+                              comment=f"{d['choice']}: {d['probabilities']}"))
+    if d.get("injection_p") is not None:
+        out.append(Evaluation(name="injection_flag", value=1.0 if d["injection_p"] >= 0.5 else 0.0,
+                              comment=f"p={d['injection_p']}"))
+    return out
+
+
+def send_gate(*, output, **kwargs):
+    """The challenge's gate. retried: Haiku's answer was not clearly supported and Sonnet ran again.
+    held: the final answer went to a person instead of out."""
+    g = output.get("gate")
+    if not g:
+        return []
+    return [Evaluation(name="retried", value=1.0 if g.get("retried") else 0.0, comment=g["why"]),
+            Evaluation(name="held", value=1.0 if g["action"] == "review" else 0.0, comment=g["why"])]
+
+
 CODE_EVALUATORS = [citations_fetched, primary_share, my_evaluator, must_not_say, no_fabrication, abstained, n_claims, cost,
-                   latency, cache_read_share, prefix_hit, routing]
+                   latency, cache_read_share, prefix_hit, routing, decision, send_gate]
